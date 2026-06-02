@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>家長專區 - 聯絡簿與作業查詢</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+    
+    <!-- Firebase SDK (相容模式) -->
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+
+    <style>
+        body { font-family: 'Inter', 'Noto Sans TC', sans-serif; background-color: #f3f4f6; }
+        .chalk-board {
+            background-color: #1a3c2b;
+            background-image: linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
+            background-size: 20px 20px;
+            border: 8px solid #8d5e3c;
+            border-radius: 12px;
+            box-shadow: inset 0 0 20px rgba(0,0,0,0.5);
+            color: #f0f0f0;
+        }
+        .chalk-text { text-shadow: 1px 1px 0px rgba(0,0,0,0.3); font-weight: 500; }
+        .chalk-title { color: #f1c40f; text-shadow: 2px 2px 0px rgba(0,0,0,0.3); font-weight: bold; }
+        
+        /* Loading Overlay */
+        #loading-overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(255,255,255,0.9); z-index: 100;
+            display: flex; justify-content: center; align-items: center; flex-direction: column;
+        }
+        select, input { appearance: none; }
+    </style>
+</head>
+<body class="pb-10">
+
+    <div id="loading-overlay">
+        <div class="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-500 mb-4"></div>
+        <p class="text-gray-600 font-bold" id="loading-text">系統連線中...</p>
+    </div>
+
+    <!-- 頂部導航 -->
+    <header class="bg-white shadow-sm sticky top-0 z-50">
+        <div class="max-w-md mx-auto px-4 py-3 flex justify-center items-center">
+            <h1 class="text-lg font-black text-gray-800 flex items-center gap-2">
+                <span class="text-2xl">👨‍👩‍👧</span> 班級作業查詢
+            </h1>
+        </div>
+    </header>
+
+    <main class="max-w-md mx-auto p-4 space-y-5 mt-2">
+        
+        <!-- 狀態提示區 -->
+        <div id="status-message" class="hidden bg-red-100 border-l-4 border-red-500 text-red-700 p-3 rounded text-sm font-bold shadow-sm">
+            無法讀取資料，請確認系統狀態。
+        </div>
+
+        <!-- 選擇區 (日期與座號) -->
+        <div class="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 space-y-4">
+            <div>
+                <label class="block text-xs font-bold text-gray-500 mb-1">查詢日期</label>
+                <div class="flex items-center gap-2">
+                    <button id="btn-prev-day" class="p-2 bg-gray-100 rounded-lg text-gray-600 hover:bg-gray-200">◀</button>
+                    <input type="date" id="date-picker" class="flex-1 bg-gray-50 border border-gray-200 text-gray-800 text-center font-bold rounded-lg py-2 focus:ring-2 focus:ring-blue-400 outline-none">
+                    <button id="btn-next-day" class="p-2 bg-gray-100 rounded-lg text-gray-600 hover:bg-gray-200">▶</button>
+                </div>
+            </div>
+            
+            <div>
+                <label class="block text-xs font-bold text-gray-500 mb-1">學生座號</label>
+                <div class="relative">
+                    <select id="student-select" class="w-full bg-blue-50 border border-blue-200 text-blue-800 font-bold text-lg rounded-lg py-3 pl-4 pr-10 focus:ring-2 focus:ring-blue-400 outline-none cursor-pointer">
+                        <option value="">請選擇座號...</option>
+                        <!-- 動態生成 -->
+                    </select>
+                    <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-4 text-blue-700">
+                        <svg class="fill-current h-5 w-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M9.293 12.95l.707.707L15.657 8l-1.414-1.414L10 10.828 5.757 6.586 4.343 8z"/></svg>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 電子看板區 -->
+        <div class="chalk-board p-5 space-y-6">
+            <!-- 聯絡簿 -->
+            <div>
+                <h3 class="text-xl chalk-title mb-3 flex items-center gap-2 border-b-2 border-white/20 pb-2">
+                    <span>📝</span> 今日聯絡簿
+                </h3>
+                <div id="board-homework" class="space-y-2 text-lg chalk-text pl-1 leading-relaxed">
+                    <div class="opacity-60 text-sm">載入中...</div>
+                </div>
+            </div>
+
+            <!-- 提醒事項 -->
+            <div>
+                <h3 class="text-xl chalk-title mb-3 flex items-center gap-2 border-b-2 border-white/20 pb-2 text-green-400">
+                    <span>📢</span> 提醒事項
+                </h3>
+                <div id="board-reminders" class="space-y-2 text-lg chalk-text pl-1 leading-relaxed">
+                    <div class="opacity-60 text-sm">載入中...</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 缺交與訂正區 -->
+        <div class="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+            <div class="bg-gray-800 px-4 py-3 flex items-center gap-2">
+                <span class="text-xl">🚨</span>
+                <h3 class="text-white font-bold text-lg tracking-wide">個人作業欠繳狀況</h3>
+            </div>
+            <div class="p-4 space-y-4 bg-gray-50" id="homework-status-container">
+                <div class="text-center text-gray-500 py-6 font-bold text-sm">請先選擇座號</div>
+            </div>
+        </div>
+
+    </main>
+
+    <script>
+        // --- Firebase Config ---
+        const firebaseConfig = {
+            apiKey: "AIzaSyC8ri0BEKk9hSzSZjq760eWHyNwo9Z2vqE",
+            authDomain: "myhomeworktracker-bbcc3.firebaseapp.com",
+            projectId: "myhomeworktracker-bbcc3",
+            storageBucket: "myhomeworktracker-bbcc3.firebasestorage.app",
+            messagingSenderId: "468701070411",
+            appId: "1:468701070411:web:95d9b588c37ed217aef9ce"
+        };
+
+        // --- DOM Elements ---
+        const els = {
+            datePicker: document.getElementById('date-picker'),
+            btnPrevDay: document.getElementById('btn-prev-day'),
+            btnNextDay: document.getElementById('btn-next-day'),
+            studentSelect: document.getElementById('student-select'),
+            boardHomework: document.getElementById('board-homework'),
+            boardReminders: document.getElementById('board-reminders'),
+            hwStatusContainer: document.getElementById('homework-status-container'),
+            loadingOverlay: document.getElementById('loading-overlay'),
+            statusMessage: document.getElementById('status-message')
+        };
+
+        // --- State ---
+        let db = null;
+        let auth = null;
+        
+        // ★★★ 已內建您的專屬 UID ★★★
+        let teacherUid = 'o5HDv01wUeMU6NRAtdR8hE0QY5f2'; 
+        
+        let selectedSeat = localStorage.getItem('parent_selected_seat') || '';
+        let currentDateStr = '';
+        let hwRecordsUnsubscribe = null;
+        let allHwData = {};
+
+        window.onload = () => {
+            initDate();
+            initFirebase();
+        };
+
+        function initDate() {
+            const today = new Date();
+            const offset = today.getTimezoneOffset() * 60000;
+            currentDateStr = (new Date(today - offset)).toISOString().slice(0, 10);
+            els.datePicker.value = currentDateStr;
+        }
+
+        async function initFirebase() {
+            try {
+                firebase.initializeApp(firebaseConfig);
+                auth = firebase.auth();
+                db = firebase.firestore();
+
+                // 匿名登入 (讓家長不需帳號密碼即可讀取)
+                auth.signInAnonymously()
+                    .then(() => {
+                        console.log("Anonymous login success");
+                        startLoadingData();
+                    })
+                    .catch((error) => {
+                        console.error("Auth error:", error);
+                        showError("登入系統失敗，請稍後再試。");
+                    });
+
+            } catch (e) {
+                console.error("Firebase init error:", e);
+            }
+        }
+
+        function startLoadingData() {
+            els.loadingOverlay.style.display = 'flex';
+            els.statusMessage.classList.add('hidden');
+            loadConfig();
+            loadBoardData();
+            listenToHomeworkData();
+        }
+
+        // --- Fetch Data ---
+        function loadConfig() {
+            // ⚠️ 對接低年級的設定檔 config_low
+            const configRef = db.collection('users').doc(teacherUid).collection('settings').doc('config_low');
+            configRef.get().then((docSnap) => {
+                if (docSnap.exists) {
+                    const data = docSnap.data();
+                    let students = [];
+                    if (data.customNames && data.customNames.length > 0) {
+                        students = data.customNames;
+                    } else {
+                        // Generate simple numbers if no custom names
+                        const start = data.start || 1;
+                        const end = data.end || 45;
+                        for(let i=start; i<=end; i++) students.push({s: i, n: `${i}號`});
+                    }
+                    populateStudentSelect(students);
+                } else {
+                    showError("系統尚未建立名單，請老師先於批改系統登入。");
+                }
+            }).catch(e => {
+                console.error("Config fetch error:", e);
+                showError("無法連線至班級設定資料庫。");
+            });
+        }
+
+        function populateStudentSelect(students) {
+            els.studentSelect.innerHTML = '<option value="">請選擇座號...</option>';
+            students.forEach(st => {
+                const opt = document.createElement('option');
+                opt.value = st.s;
+                opt.textContent = `${String(st.s).padStart(2, '0')}號 ${st.n}`;
+                els.studentSelect.appendChild(opt);
+            });
+            if (selectedSeat) {
+                els.studentSelect.value = selectedSeat;
+                renderHomeworkStatus();
+            }
+        }
+
+        function loadBoardData() {
+            // ⚠️ 對接低年級的看板資料 board_records_low
+            const boardRef = db.collection('users').doc(teacherUid).collection('board_records_low').doc(currentDateStr);
+            boardRef.get().then((docSnap) => {
+                els.loadingOverlay.style.display = 'none';
+                if (docSnap.exists) {
+                    const data = docSnap.data();
+                    renderBoardList(els.boardReminders, data.leftList, "無提醒事項");
+                    renderBoardList(els.boardHomework, data.rightList, "今日無作業");
+                } else {
+                    els.boardReminders.innerHTML = '<div class="opacity-50 italic text-sm">今日無提醒事項</div>';
+                    els.boardHomework.innerHTML = '<div class="opacity-50 italic text-sm">今日無聯絡簿</div>';
+                }
+            }).catch(e => {
+                els.loadingOverlay.style.display = 'none';
+                console.error("Board fetch error:", e);
+            });
+        }
+
+        function renderBoardList(container, list, emptyMsg) {
+            container.innerHTML = '';
+            if (!list || list.length === 0) {
+                container.innerHTML = `<div class="opacity-50 italic text-sm">${emptyMsg}</div>`;
+                return;
+            }
+            list.forEach((item, idx) => {
+                // ⚠️ 自動過濾注音資料，只顯示純國字 rawText
+                let textContent = "";
+                if (typeof item === 'string') {
+                    textContent = item; // 舊資料相容
+                } else if (item && item.rawText) {
+                    textContent = item.rawText; // 新資料提取純國字
+                }
+
+                if (!textContent) return;
+
+                const div = document.createElement('div');
+                div.className = 'flex items-start gap-2 mb-2';
+                div.innerHTML = `<span class="text-yellow-400 font-black font-mono shrink-0">${idx+1}.</span> <span>${textContent}</span>`;
+                container.appendChild(div);
+            });
+        }
+
+        function listenToHomeworkData() {
+            if (hwRecordsUnsubscribe) hwRecordsUnsubscribe();
+            
+            // ⚠️ 對接低年級的作業資料 daily_records_low
+            const recordsRef = db.collection('users').doc(teacherUid).collection('daily_records_low');
+            hwRecordsUnsubscribe = recordsRef.onSnapshot((snapshot) => {
+                snapshot.docChanges().forEach((change) => {
+                    const date = change.doc.id;
+                    if (change.type === "removed") {
+                        delete allHwData[date];
+                    } else {
+                        allHwData[date] = change.doc.data().assignments || [];
+                    }
+                });
+                renderHomeworkStatus();
+            }, (error) => {
+                console.error("Homework listen error:", error);
+            });
+        }
+
+        // --- Render Homework Status ---
+        function renderHomeworkStatus() {
+            if (!selectedSeat) {
+                els.hwStatusContainer.innerHTML = '<div class="text-center text-gray-500 py-6 font-bold text-sm">👆 請先在上方選擇座號</div>';
+                return;
+            }
+
+            const seat = parseInt(selectedSeat);
+            let missingItems = [];
+            let correctItems = [];
+
+            // 嚴格小於 currentDateStr (排除當天與未來的作業，因為今天的作業明天才算遲交)
+            Object.keys(allHwData).forEach(dateStr => {
+                if (dateStr < currentDateStr) {
+                    const dayAssigns = allHwData[dateStr];
+                    dayAssigns.forEach(assign => {
+                        const status = assign.records[seat] || 'not-submitted';
+                        if (status === 'not-submitted') {
+                            missingItems.push({ date: dateStr, name: assign.name });
+                        } else if (status === 'to-be-corrected') {
+                            correctItems.push({ date: dateStr, name: assign.name });
+                        }
+                    });
+                }
+            });
+
+            // Sort by date (newest first)
+            missingItems.sort((a,b) => new Date(b.date) - new Date(a.date));
+            correctItems.sort((a,b) => new Date(b.date) - new Date(a.date));
+
+            els.hwStatusContainer.innerHTML = '';
+
+            if (missingItems.length === 0 && correctItems.length === 0) {
+                els.hwStatusContainer.innerHTML = `
+                    <div class="flex flex-col items-center justify-center py-8">
+                        <div class="text-5xl mb-3">🎉</div>
+                        <h4 class="text-lg font-bold text-green-600">太棒了！過往作業全部過關！</h4>
+                        <p class="text-xs text-gray-500 mt-1">目前沒有任何缺交或待訂正。</p>
+                    </div>
+                `;
+                return;
+            }
+
+            // Render Missing
+            if (missingItems.length > 0) {
+                const missingSection = document.createElement('div');
+                missingSection.innerHTML = `<h4 class="text-sm font-bold text-red-600 mb-2 flex items-center gap-1"><span>🔴</span> 缺交作業 (${missingItems.length})</h4>`;
+                const list = document.createElement('div');
+                list.className = 'space-y-2';
+                missingItems.forEach(item => {
+                    const shortDate = item.date.substring(5).replace('-', '/');
+                    list.innerHTML += `
+                        <div class="bg-white border-l-4 border-red-500 p-3 rounded shadow-sm flex items-center gap-3">
+                            <span class="bg-red-50 text-red-600 text-[10px] font-black px-2 py-1 rounded-md shrink-0">${shortDate}</span>
+                            <span class="font-bold text-gray-700 text-sm leading-tight">${item.name}</span>
+                        </div>
+                    `;
+                });
+                missingSection.appendChild(list);
+                els.hwStatusContainer.appendChild(missingSection);
+            }
+
+            // Separator
+            if (missingItems.length > 0 && correctItems.length > 0) {
+                els.hwStatusContainer.innerHTML += '<div class="border-t border-gray-200 my-4"></div>';
+            }
+
+            // Render To-Be-Corrected
+            if (correctItems.length > 0) {
+                const correctSection = document.createElement('div');
+                correctSection.innerHTML = `<h4 class="text-sm font-bold text-blue-600 mb-2 flex items-center gap-1"><span>🔵</span> 待訂正作業 (${correctItems.length})</h4>`;
+                const list = document.createElement('div');
+                list.className = 'space-y-2';
+                correctItems.forEach(item => {
+                    const shortDate = item.date.substring(5).replace('-', '/');
+                    list.innerHTML += `
+                        <div class="bg-white border-l-4 border-blue-500 p-3 rounded shadow-sm flex items-center gap-3">
+                            <span class="bg-blue-50 text-blue-600 text-[10px] font-black px-2 py-1 rounded-md shrink-0">${shortDate}</span>
+                            <span class="font-bold text-gray-700 text-sm leading-tight">${item.name}</span>
+                        </div>
+                    `;
+                });
+                correctSection.appendChild(list);
+                els.hwStatusContainer.appendChild(correctSection);
+            }
+        }
+
+        // --- UI Interactions ---
+        function changeDate(delta) {
+            const d = new Date(currentDateStr);
+            d.setDate(d.getDate() + delta);
+            const offset = d.getTimezoneOffset() * 60000;
+            currentDateStr = (new Date(d - offset)).toISOString().slice(0, 10);
+            els.datePicker.value = currentDateStr;
+            
+            els.loadingOverlay.style.display = 'flex';
+            loadBoardData();
+            renderHomeworkStatus(); // Re-filter based on new date
+        }
+
+        function showError(msg) {
+            els.loadingOverlay.style.display = 'none';
+            els.statusMessage.textContent = msg;
+            els.statusMessage.classList.remove('hidden');
+        }
+
+        // Listeners
+        els.datePicker.addEventListener('change', (e) => {
+            currentDateStr = e.target.value;
+            els.loadingOverlay.style.display = 'flex';
+            loadBoardData();
+            renderHomeworkStatus();
+        });
+
+        els.btnPrevDay.addEventListener('click', () => changeDate(-1));
+        els.btnNextDay.addEventListener('click', () => changeDate(1));
+
+        els.studentSelect.addEventListener('change', (e) => {
+            selectedSeat = e.target.value;
+            if (selectedSeat) {
+                localStorage.setItem('parent_selected_seat', selectedSeat);
+            } else {
+                localStorage.removeItem('parent_selected_seat');
+            }
+            renderHomeworkStatus();
+        });
+
+    </script>
+</body>
+</html>
